@@ -1,0 +1,453 @@
+// SBank — Prisma schema
+// Core relational model for the question bank, notes, MLA mapping and NICE guidance layers.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         Role      @default(STUDENT)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  questions       Question[]       @relation("QuestionCreatedBy")
+  attempts        QuestionAttempt[]
+  notes           Note[]
+  bookmarks       Bookmark[]
+  sessions        RevisionSession[]
+  plans           RevisionPlan[]
+}
+
+// ---------------------------------------------------------------------------
+// Taxonomy — Specialty / System / Topic
+// ---------------------------------------------------------------------------
+
+model Specialty {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+
+  topics      Topic[]
+  questions   Question[]
+  guidelines  Guideline[]
+  mlaContents MLAContent[]
+  notes       Note[]
+}
+
+model System {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  createdAt DateTime @default(now())
+
+  topics    Topic[]
+  questions Question[]
+  notes     Note[]
+}
+
+model Topic {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  specialtyId String
+  systemId    String?
+  createdAt   DateTime @default(now())
+
+  specialty  Specialty @relation(fields: [specialtyId], references: [id])
+  system     System?   @relation(fields: [systemId], references: [id])
+  questions  Question[]
+  notes      Note[]
+  guidelines Guideline[]
+
+  @@index([specialtyId])
+  @@index([systemId])
+}
+
+model Tag {
+  id   String @id @default(cuid())
+  name String @unique
+  slug String @unique
+
+  questions QuestionTag[]
+  notes     NoteTag[]
+}
+
+// ---------------------------------------------------------------------------
+// Provenance — Source
+// ---------------------------------------------------------------------------
+
+enum SourceType {
+  PERSONAL
+  IMPORTED
+  SBANK
+  AI_GENERATED
+  NICE
+  GMC
+  OTHER
+}
+
+enum VerificationStatus {
+  VERIFIED
+  UNVERIFIED
+  NOT_VERIFIED
+}
+
+model Source {
+  id                 String             @id @default(cuid())
+  name               String
+  type               SourceType
+  url                String?
+  publishedAt        DateTime?
+  accessedAt         DateTime?
+  version             String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt          DateTime           @default(now())
+
+  questions  Question[]
+  guidelines Guideline[]
+}
+
+// ---------------------------------------------------------------------------
+// Questions
+// ---------------------------------------------------------------------------
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum QuestionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model Question {
+  id             String         @id @default(cuid())
+  stem           String
+  vignette       String?
+  leadIn         String
+  explanation    String
+  learningPoints String[]       @default([])
+  references     String[]       @default([])
+  difficulty     Difficulty     @default(MEDIUM)
+  status         QuestionStatus @default(PUBLISHED)
+  isDemo         Boolean        @default(false)
+  isAiGenerated  Boolean        @default(false)
+  niceReference  String?
+
+  specialtyId String
+  systemId    String?
+  topicId     String?
+  sourceId    String?
+  createdById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  specialty   Specialty @relation(fields: [specialtyId], references: [id])
+  system      System?   @relation(fields: [systemId], references: [id])
+  topic       Topic?    @relation(fields: [topicId], references: [id])
+  source      Source?   @relation(fields: [sourceId], references: [id])
+  createdBy   User?     @relation("QuestionCreatedBy", fields: [createdById], references: [id])
+
+  options       AnswerOption[]
+  attempts      QuestionAttempt[]
+  tags          QuestionTag[]
+  bookmarks     Bookmark[]
+  mlaMappings   QuestionMLAMapping[]
+  noteLinks     NoteQuestionLink[]
+  guidelineLinks QuestionGuidelineLink[]
+
+  @@index([specialtyId])
+  @@index([systemId])
+  @@index([topicId])
+  @@index([status])
+}
+
+model AnswerOption {
+  id         String  @id @default(cuid())
+  questionId String
+  label      String // A, B, C, D, E
+  text       String
+  isCorrect  Boolean @default(false)
+  explanation String?
+  sortOrder  Int     @default(0)
+
+  question Question          @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  attempts QuestionAttempt[]
+
+  @@index([questionId])
+}
+
+model QuestionTag {
+  questionId String
+  tagId      String
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  tag      Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, tagId])
+}
+
+// ---------------------------------------------------------------------------
+// Attempts / Sessions
+// ---------------------------------------------------------------------------
+
+enum SessionMode {
+  RANDOM
+  UNSEEN
+  INCORRECT
+  FLAGGED
+  WEAK_AREAS
+  TOPIC
+  TIMED_EXAM
+  CUSTOM
+}
+
+model RevisionSession {
+  id             String      @id @default(cuid())
+  userId         String
+  mode           SessionMode
+  totalQuestions Int
+  correctCount   Int         @default(0)
+  questionIds    String[]    @default([])
+  startedAt      DateTime    @default(now())
+  completedAt    DateTime?
+  durationLimitSeconds Int?
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attempts QuestionAttempt[]
+
+  @@index([userId])
+}
+
+model QuestionAttempt {
+  id               String   @id @default(cuid())
+  userId           String
+  questionId       String
+  sessionId        String?
+  selectedOptionId String?
+  isCorrect        Boolean
+  timeSpentSeconds Int      @default(0)
+  attemptedAt      DateTime @default(now())
+
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question       Question         @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOption AnswerOption?    @relation(fields: [selectedOptionId], references: [id])
+  session        RevisionSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([userId])
+  @@index([questionId])
+  @@index([userId, questionId])
+}
+
+enum BookmarkType {
+  QUESTION
+  NOTE
+}
+
+model Bookmark {
+  id         String       @id @default(cuid())
+  userId     String
+  type       BookmarkType
+  questionId String?
+  noteId     String?
+  createdAt  DateTime     @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question? @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  note     Note?     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId])
+  @@unique([userId, noteId])
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+
+model Note {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  content     String // structured markdown
+  specialtyId String?
+  systemId    String?
+  topicId     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialty Specialty? @relation(fields: [specialtyId], references: [id])
+  system    System?    @relation(fields: [systemId], references: [id])
+  topic     Topic?     @relation(fields: [topicId], references: [id])
+
+  tags        NoteTag[]
+  questions   NoteQuestionLink[]
+  bookmarks   Bookmark[]
+
+  @@index([userId])
+  @@index([topicId])
+}
+
+model NoteTag {
+  noteId String
+  tagId  String
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, tagId])
+}
+
+model NoteQuestionLink {
+  noteId     String
+  questionId String
+
+  note     Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, questionId])
+}
+
+// ---------------------------------------------------------------------------
+// GMC MLA content map (external reference, versioned)
+// ---------------------------------------------------------------------------
+
+enum MLACategory {
+  PRESENTATION
+  CONDITION
+  CLINICAL_SKILL
+  PROFESSIONAL_VALUE
+}
+
+model MLADomain {
+  id          String   @id @default(cuid())
+  name        String
+  code        String
+  version     String // e.g. "2026" for the content map effective September 2026
+  description String?
+
+  contents MLAContent[]
+
+  @@unique([code, version])
+}
+
+model MLAContent {
+  id          String      @id @default(cuid())
+  domainId    String
+  specialtyId String?
+  code        String
+  title       String
+  category    MLACategory
+  version     String
+  description String?
+
+  domain    MLADomain  @relation(fields: [domainId], references: [id])
+  specialty Specialty? @relation(fields: [specialtyId], references: [id])
+
+  questionMappings QuestionMLAMapping[]
+
+  @@unique([code, version])
+  @@index([specialtyId])
+}
+
+model QuestionMLAMapping {
+  questionId   String
+  mlaContentId String
+
+  question   Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  mlaContent MLAContent @relation(fields: [mlaContentId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, mlaContentId])
+}
+
+// ---------------------------------------------------------------------------
+// NICE / guideline references
+// ---------------------------------------------------------------------------
+
+enum GuidelineStatus {
+  CURRENT
+  UPDATED
+  WITHDRAWN
+  UNKNOWN
+}
+
+model Guideline {
+  id            String          @id @default(cuid())
+  title         String
+  referenceCode String // e.g. NG106
+  url           String
+  summary       String
+  keyPoints     String[]        @default([])
+  publishedDate DateTime?
+  lastChecked   DateTime        @default(now())
+  status        GuidelineStatus @default(UNKNOWN)
+
+  specialtyId String?
+  topicId     String?
+  sourceId    String?
+
+  specialty Specialty? @relation(fields: [specialtyId], references: [id])
+  topic     Topic?     @relation(fields: [topicId], references: [id])
+  source    Source?    @relation(fields: [sourceId], references: [id])
+
+  questionLinks QuestionGuidelineLink[]
+
+  @@index([specialtyId])
+  @@index([topicId])
+}
+
+model QuestionGuidelineLink {
+  questionId  String
+  guidelineId String
+
+  question  Question  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  guideline Guideline @relation(fields: [guidelineId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, guidelineId])
+}
+
+// ---------------------------------------------------------------------------
+// Revision planner
+// ---------------------------------------------------------------------------
+
+model RevisionPlan {
+  id                   String   @id @default(cuid())
+  userId               String
+  examDate             DateTime
+  studyDaysPerWeek     Int
+  questionsPerDayTarget Int
+  priorityTopicIds     String[] @default([])
+  generatedPlan        Json
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
