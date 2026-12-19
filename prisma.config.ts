@@ -10,6 +10,9 @@ export default defineConfig({
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Prisma Migrate needs a session-level connection for its advisory lock;
+    // Neon's pooled DATABASE_URL (PgBouncer, transaction mode) doesn't support
+    // that, so migrations use the direct/unpooled URL when available.
+    url: process.env["DIRECT_URL"] ?? process.env["DATABASE_URL"],
   },
 });
